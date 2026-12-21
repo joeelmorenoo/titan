@@ -340,3 +340,40 @@ svg { display: block; }
   0% { opacity: 1; transform: translateY(0) rotate(0); }
   100% { opacity: 0; transform: translateY(105vh) rotate(720deg); }
 }
+
+/* ---------- Mapa muscular ---------- */
+:root { --body: #e4e4ea; --muscle-0: #cfcfd8; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --body: #2c2c30; --muscle-0: #46464c; } }
+:root[data-theme="dark"] { --body: #2c2c30; --muscle-0: #46464c; }
+.bodymap { padding: 14px 12px 12px; margin-bottom: 14px; }
+.body-views { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.body-views > div { display: flex; flex-direction: column; align-items: center; }
+.body-views span { font-size: 12px; font-weight: 600; color: var(--text-2); text-transform: uppercase; letter-spacing: .04em; margin-top: 4px; }
+.body-svg { width: 100%; max-width: 118px; height: auto; }
+.body-svg .nz { fill: var(--body); }
+.body-svg .nz.hair { fill: var(--muscle-0); }
+.body-svg .mz { stroke: var(--card); stroke-width: 1.2; stroke-linejoin: round; cursor: pointer; transition: fill .3s; }
+.muscle-info { margin: 10px 4px 2px; }
+.mi-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.mi-top b { font-size: 18px; }
+.lv-badge { font-size: 13px; font-weight: 700; padding: 3px 10px; border-radius: 99px; color: var(--accent-text); }
+.bar.wide { width: 100%; height: 7px; margin: 0 0 6px; }
+.muscle-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 12px; }
+.mg { display: flex; align-items: center; gap: 3px; padding: 7px 5px 7px 5px; border-left: 4px solid var(--c); border-radius: 10px; background: var(--card-2); font-size: 11.5px; font-weight: 500; min-width: 0; letter-spacing: -.01em; }
+.mg i { display: none; }
+.mg span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.mg b { font-size: 12px; }
+.mg.on { box-shadow: inset 0 0 0 2px var(--accent); }
+
+/* ---------- Ajustes: instalar, copia y datos ---------- */
+.install { padding: 14px 16px; }
+.install ol { margin: 0; padding-left: 20px; }
+.install li { margin: 4px 0; }
+.install p { margin: 10px 0 0; }
+.inline-ico { display: inline-block; width: 18px; height: 18px; vertical-align: -3px; color: var(--accent); }
+label.row { cursor: pointer; }
+.danger-row { color: var(--danger); font-weight: 500; }
+.lv-legend { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; margin-top: 14px; }
+.lv-legend i { display: block; height: 20px; border-radius: 5px; font-style: normal; font-size: 11px; font-weight: 700; text-align: center; line-height: 20px; }
+.lv-legend-ends { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-2); margin: 4px 2px 0; }
+.lv-up { width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; font-size: 22px; font-weight: 800; flex-shrink: 0; }

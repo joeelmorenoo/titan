@@ -73,6 +73,7 @@ function lastPerformance(exerciseId) {
    Iconos
    ========================================================= */
 const I = {
+  share: '<svg class="inline-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M6 11H5a1 1 0 00-1 1v8a1 1 0 001 1h14a1 1 0 001-1v-8a1 1 0 00-1-1h-1"/></svg>',
   chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19h16"/><path d="M5 15l4-5 4 3 6-7"/><path d="M15 6h4v4"/></svg>',
   back: '<svg width="11" height="18" viewBox="0 0 11 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2L2 9l7 7"/></svg>',
   play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 001.5.86l10.5-6.5a1 1 0 000-1.72L9.5 4.64A1 1 0 008 5.5z"/></svg>',
@@ -284,7 +285,7 @@ function renderWorkout() {
 /* ---------- Resumen al terminar ---------- */
 function renderSummary() {
   const { workout: w, rewards: r } = ui.screen;
-  const party = r.prs.length || r.newAch.length;
+  const party = r.prs.length || r.newAch.length || (r.levelUps || []).length;
   const confetti = party && ui.screen.celebrate ? confettiHtml() : '';
   ui.screen.celebrate = false; // el confeti solo una vez
   const ups = r.comps.filter((c) => c.dKg > 0 || (c.dKg === 0 && c.dReps > 0)).length;
@@ -428,6 +429,14 @@ function renderSettings() {
       <div class="segmented">${opt('auto', 'Automático')}${opt('light', 'Claro')}${opt('dark', 'Oscuro')}</div>
       <p class="muted small" style="margin:10px 4px 2px">“Automático” sigue el modo claro u oscuro de tu iPhone.</p>
     </div>
+    <div class="section-label">Mapa muscular</div>
+    <div class="card" style="padding:12px">
+      <div class="segmented two">
+        <button data-action="body" data-v="male" class="${(db.settings.body || 'male') === 'male' ? 'on' : ''}">Hombre</button>
+        <button data-action="body" data-v="female" class="${db.settings.body === 'female' ? 'on' : ''}">Mujer</button>
+      </div>
+      <p class="muted small" style="margin:10px 4px 2px">Cuerpo que se muestra en Progreso.</p>
+    </div>
     <div class="section-label">Color</div>
     <div class="card" style="padding:16px">
       <div class="swatches">
@@ -438,7 +447,26 @@ function renderSettings() {
         </label>
       </div>
       <p class="muted small" style="margin:12px 2px 0">Toca el último círculo para elegir cualquier color.</p>
-    </div>`;
+    </div>
+    ${isStandalone() ? '' : `<div class="section-label">Instalar en el iPhone</div>
+    <div class="card install">
+      <ol>
+        <li>Abre esta página en <b>Safari</b>.</li>
+        <li>Toca el botón <b>Compartir</b> ${I.share} (abajo en el centro).</li>
+        <li>Elige <b>“Añadir a pantalla de inicio”</b> y pulsa <b>Añadir</b>.</li>
+      </ol>
+      <p class="muted small">Tendrás la app con su icono, a pantalla completa y funcionando sin conexión.</p>
+    </div>`}
+    <div class="section-label">Copia de seguridad</div>
+    <div class="list">
+      <button class="row" data-action="export"><span class="grow">Guardar copia de seguridad<div class="sub">Crea un archivo con todos tus datos</div></span><span class="chev">${I.chev}</span></button>
+      <label class="row"><span class="grow">Restaurar copia<div class="sub">Recupera tus datos desde un archivo</div></span><span class="chev">${I.chev}</span>
+        <input type="file" id="import-file" accept=".json,application/json" hidden></label>
+    </div>
+    <p class="muted small" style="margin:8px 4px 0">${db.settings.lastBackup ? `Última copia: ${fmtDate(db.settings.lastBackup)}.` : 'Aún no has hecho ninguna copia.'} Tus datos se guardan solo en este móvil: haz una copia de vez en cuando (por ejemplo en iCloud Drive).</p>
+    <div class="section-label">Datos</div>
+    <div class="list"><button class="row danger-row" data-action="wipe"><span class="grow">Borrar todos los datos</span></button></div>
+    <p class="muted small center" style="margin:28px 0 0">${db.workouts.length} entrenos · ${db.routines.length} rutinas · ${db.exercises.length} ejercicios</p>`;
 }
 
 /* ---------- Hojas (modales) ---------- */
@@ -690,6 +718,31 @@ const actions = {
 
   /* Ajustes */
   theme(el) { db.settings.theme = el.dataset.v; save(); applyTheme(); render(); },
+  async export() {
+    const json = JSON.stringify({ app: 'gym', exportedAt: new Date().toISOString(), data: db }, null, 1);
+    const name = `gym-copia-${new Date().toISOString().slice(0, 10)}.json`;
+    const file = new File([json], name, { type: 'application/json' });
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        // En el iPhone abre el menú de compartir: “Guardar en Archivos”, AirDrop, correo…
+        await navigator.share({ files: [file], title: 'Copia de seguridad Gym' });
+      } else {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(file); a.download = name; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      }
+      db.settings.lastBackup = Date.now(); save(); render();
+    } catch (e) { /* el usuario canceló */ }
+  },
+  wipe() {
+    if (!confirm('¿Borrar TODOS tus datos? Se perderán rutinas, entrenos y récords. Esto no se puede deshacer.')) return;
+    if (!confirm('¿Seguro? Si quieres conservarlos, cancela y guarda antes una copia de seguridad.')) return;
+    const keep = { theme: db.settings.theme, accent: db.settings.accent, body: db.settings.body };
+    db = seed(); Object.assign(db.settings, keep); save();
+    ui.tab = 'routines'; ui.screen = null; render();
+  },
+  'muscle-sel'(el) { ui.muscleSel = ui.muscleSel === el.dataset.m ? null : el.dataset.m; render(); },
+  body(el) { db.settings.body = el.dataset.v; save(); render(); },
   accent(el) { db.settings.accent = el.dataset.v; save(); applyTheme(); render(); },
 };
 
@@ -730,8 +783,26 @@ document.addEventListener('input', (ev) => {
 });
 
 /* Al cerrar el selector de color, se marca el círculo elegido */
-document.addEventListener('change', (ev) => {
+document.addEventListener('change', async (ev) => {
   if (ev.target.id === 'accent-custom') render();
+  if (ev.target.id === 'import-file') {
+    const file = ev.target.files[0];
+    ev.target.value = '';
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      const data = parsed.data || parsed;
+      if (!Array.isArray(data.exercises) || !Array.isArray(data.workouts) || !Array.isArray(data.routines)) throw new Error('formato');
+      const msg = `Esta copia tiene ${plural(data.workouts.length, 'entreno', 'entrenos')} y ${plural(data.routines.length, 'rutina', 'rutinas')}`
+        + `${parsed.exportedAt ? ` (del ${fmtDate(parsed.exportedAt)})` : ''}.\n\nSustituirá todos los datos actuales. ¿Continuar?`;
+      if (!confirm(msg)) return;
+      db = { ...seed(), ...data, settings: { ...seed().settings, ...data.settings } };
+      save(); applyTheme(); ui.screen = db.active ? { type: 'workout' } : null; render();
+      alert('Copia restaurada correctamente.');
+    } catch (e) {
+      alert('No se ha podido leer el archivo. Asegúrate de elegir una copia de seguridad de esta app.');
+    }
+  }
 });
 
 /* Enter en los nombres = guardar */
@@ -754,6 +825,16 @@ setInterval(() => {
 
 /* Si cerraste la app a mitad de entreno, vuelve a él */
 if (db.active) ui.screen = { type: 'workout' };
+
+/* Modo sin conexión e instalación */
+function isStandalone() {
+  return window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+}
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+// Pide al navegador que no borre los datos aunque falte espacio
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
 applyTheme();
 render();

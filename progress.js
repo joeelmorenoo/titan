@@ -122,7 +122,9 @@ function rewardsFor(w) {
     return { exerciseId: e.exerciseId, dKg: bw ? 0 : cur.maxKg - prev.maxKg, dReps: bw ? cur.maxReps - prev.maxReps : cur.topReps - prev.topReps };
   }).filter(Boolean);
   const before = achContext(db.workouts.slice(0, -1)), now = achContext(db.workouts);
+  const lvBefore = muscleLevels(db.workouts.slice(0, -1)), lvNow = muscleLevels(db.workouts);
   return {
+    levelUps: MAP_MUSCLES.filter((m) => lvNow[m].level > lvBefore[m].level).map((m) => ({ muscle: m, level: lvNow[m].level })),
     prs: prs.filter((p) => p.workoutId === w.id),
     comps,
     newAch: ACHIEVEMENTS.filter((a) => now[a.key] >= a.target && before[a.key] < a.target),
@@ -240,7 +242,7 @@ function renderProgress() {
       ${sparkline(vals)}<span class="chev">${I.chev}</span></button>`;
   }).join('');
 
-  return head + stats + recentHtml + achHtml + `<div class="section-label">Tus ejercicios</div><div class="list">${exRows}</div>`;
+  return head + renderBodyMap() + stats + recentHtml + achHtml + `<div class="section-label">Tus ejercicios</div><div class="list">${exRows}</div>`;
 }
 
 /* ---------- Progreso de un ejercicio ---------- */
@@ -293,6 +295,13 @@ function renderExProgress() {
 /* ---------- Recompensas en el resumen ---------- */
 function renderRewards(r) {
   let html = '';
+  for (const u of r.levelUps || []) {
+    const c = levelColor(u.level);
+    html += `<div class="card ach-new" style="box-shadow:var(--shadow),inset 0 0 0 2px ${c}">
+      <div class="lv-up pop" style="background:${c};color:${textOn(c)}">${u.level}</div>
+      <div><div class="ach-kicker" style="color:${c}">¡Subes de nivel!</div><div class="ach-name">${u.muscle}: nivel ${u.level}</div>
+      <div class="ach-desc">${levelName(u.level)}</div></div></div>`;
+  }
   for (const a of r.newAch) {
     html += `<div class="card ach-new"><div class="ach-icon pop">${a.icon}</div>
       <div><div class="ach-kicker">¡Logro desbloqueado!</div><div class="ach-name">${a.name}</div><div class="ach-desc">${a.desc}</div></div></div>`;

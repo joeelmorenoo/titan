@@ -73,6 +73,7 @@ function lastPerformance(exerciseId) {
    Iconos
    ========================================================= */
 const I = {
+  chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19h16"/><path d="M5 15l4-5 4 3 6-7"/><path d="M15 6h4v4"/></svg>',
   back: '<svg width="11" height="18" viewBox="0 0 11 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2L2 9l7 7"/></svg>',
   play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 001.5.86l10.5-6.5a1 1 0 000-1.72L9.5 4.64A1 1 0 008 5.5z"/></svg>',
   note: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg>',
@@ -137,11 +138,11 @@ function applyTheme() {
    ========================================================= */
 function render() {
   if (ui.screen) {
-    $app.innerHTML = { routine: renderRoutineEditor, workout: renderWorkout, summary: renderSummary, detail: renderDetail }[ui.screen.type]();
+    $app.innerHTML = { routine: renderRoutineEditor, workout: renderWorkout, summary: renderSummary, detail: renderDetail, exProgress: renderExProgress }[ui.screen.type]();
     $app.classList.add('no-tabbar');
     $tabbar.classList.add('hidden');
   } else {
-    $app.innerHTML = { routines: renderRoutines, exercises: renderExercisesTab, history: renderHistory, settings: renderSettings }[ui.tab]();
+    $app.innerHTML = { routines: renderRoutines, exercises: renderExercisesTab, history: renderHistory, progress: renderProgress, settings: renderSettings }[ui.tab]();
     $app.classList.remove('no-tabbar');
     $tabbar.classList.remove('hidden');
     $tabbar.innerHTML = renderTabbar();
@@ -152,8 +153,9 @@ function render() {
 function renderTabbar() {
   const tabs = [
     ['routines', 'Rutinas', I.dumbbell],
-    ['exercises', 'Ejercicios', I.list],
     ['history', 'Historial', I.clock],
+    ['progress', 'Progreso', I.chart],
+    ['exercises', 'Ejercicios', I.list],
     ['settings', 'Ajustes', I.gear],
   ];
   return `<div class="inner">${tabs.map(([id, label, icon]) =>
@@ -230,19 +232,25 @@ function renderRoutineEditor() {
 }
 
 /* ---------- Entreno en curso ---------- */
+let liveBests = new Map(); // mejores marcas por ejercicio, para marcar récords mientras escribes
 function renderWorkout() {
   const a = db.active;
+  const { per } = analyze();
+  liveBests = new Map([...per].map(([id, p]) => [id, p.best]));
   const cards = a.exercises.map((e, ei) => {
     const ex = exById(e.exerciseId);
     const last = lastPerformance(e.exerciseId);
+    const best = liveBests.get(e.exerciseId);
+    const bestTxt = best ? (best.maxKg ? `${fmtKg(best.maxKg)} kg` : `${best.maxReps} reps`) : '';
     const lastLine = last
       ? `<div class="last">Última vez (${fmtDate(last.date)}): ${setsText(last.sets)}</div>
+         <div class="last">Tu récord: <b>${bestTxt}</b></div>
          ${last.note ? `<div class="last note-prev">“${esc(last.note)}”</div>` : ''}`
       : `<div class="last">Primera vez con este ejercicio</div>`;
 
     const rows = e.sets.map((s, si) => {
       const ph = last && last.sets[Math.min(si, last.sets.length - 1)];
-      return `<div class="set-grid">
+      return `<div class="set-grid ${isLivePr(s, best) ? 'is-pr' : ''}">
         <span class="set-n">${si + 1}</span>
         <input class="set-input" data-ei="${ei}" data-si="${si}" data-f="kg" inputmode="decimal" value="${esc(s.kg)}" placeholder="${ph ? fmtKg(ph.kg) : '0'}" autocomplete="off">
         <input class="set-input" data-ei="${ei}" data-si="${si}" data-f="reps" inputmode="numeric" pattern="[0-9]*" value="${esc(s.reps)}" placeholder="${ph ? ph.reps : '0'}" autocomplete="off">
@@ -275,14 +283,23 @@ function renderWorkout() {
 
 /* ---------- Resumen al terminar ---------- */
 function renderSummary() {
-  const w = ui.screen.workout;
-  return `<div class="summary-head">
-      <div class="big">${I.done}</div>
-      <h1>¡Entreno guardado!</h1>
-      <p class="muted">${esc(w.name)} · ${fmtDate(w.end)}</p>
+  const { workout: w, rewards: r } = ui.screen;
+  const party = r.prs.length || r.newAch.length;
+  const confetti = party && ui.screen.celebrate ? confettiHtml() : '';
+  ui.screen.celebrate = false; // el confeti solo una vez
+  const ups = r.comps.filter((c) => c.dKg > 0 || (c.dKg === 0 && c.dReps > 0)).length;
+  const sub = r.prs.length ? `Has superado ${plural(r.prs.length, 'marca', 'marcas')} hoy. ¡Sigue así!`
+    : ups ? `Has mejorado en ${plural(ups, 'ejercicio', 'ejercicios')} respecto a la última vez.`
+    : `${esc(w.name)} · ${fmtDate(w.end)}`;
+  return `${confetti}<div class="summary-head">
+      <div class="big ${party ? 'gold' : ''}">${party ? '🏆' : I.done}</div>
+      <h1>${r.prs.length ? '¡Nuevo récord!' : '¡Entreno guardado!'}</h1>
+      <p class="muted">${sub}</p>
     </div>
     ${statsHtml(w)}
-    <div class="list mt">${w.exercises.map((e) => `<div class="row"><div class="grow">
+    ${renderRewards(r)}
+    <div class="section-label">Resumen</div>
+    <div class="list">${w.exercises.map((e) => `<div class="row"><div class="grow">
         <div>${esc(exById(e.exerciseId)?.name || 'Ejercicio eliminado')}</div>
         <div class="sub">${setsText(e.sets)}</div>
         ${e.note ? `<div class="sub">“${esc(e.note)}”</div>` : ''}
@@ -377,7 +394,8 @@ function renderDetail() {
   const w = ui.screen.workout;
   const d = new Date(w.end);
   const exercises = w.exercises.map((e) => `<div class="card wk-ex">
-      <h3>${esc(exById(e.exerciseId)?.name || 'Ejercicio eliminado')}</h3>
+      <button class="ex-link" data-action="open-ex-progress" data-id="${e.exerciseId}">
+        <h3>${esc(exById(e.exerciseId)?.name || 'Ejercicio eliminado')}</h3><span class="chev">${I.chev}</span></button>
       ${e.note ? `<div class="last note-prev">“${esc(e.note)}”</div>` : ''}
       <div class="set-grid ro head"><span>Serie</span><span>Kg</span><span>Reps</span></div>
       ${e.sets.map((s, i) => `<div class="set-grid ro">
@@ -617,6 +635,16 @@ const actions = {
     window.scrollTo(0, 0); render();
   },
   'close-detail'() { ui.screen = null; render(); },
+  'open-ex-progress'(el) {
+    ui.screen = { type: 'exProgress', exerciseId: el.dataset.id, prev: ui.screen, prevScroll: window.scrollY };
+    window.scrollTo(0, 0); render();
+  },
+  'close-ex-progress'() {
+    const { prev, prevScroll } = ui.screen;
+    ui.screen = prev; render(); window.scrollTo(0, prevScroll || 0);
+  },
+  metric(el) { ui.screen.metric = el.dataset.v; ui.screen.sel = undefined; render(); },
+  'chart-sel'(el) { ui.screen.sel = +el.dataset.i; render(); },
   'history-filter'(el) { ui.historyFilter = el.dataset.id || null; render(); },
   'add-set'(el) {
     const sets = db.active.exercises[+el.dataset.ei].sets;
@@ -655,7 +683,7 @@ const actions = {
     db.workouts.push(w);
     db.active = null;
     save();
-    ui.screen = { type: 'summary', workout: w };
+    ui.screen = { type: 'summary', workout: w, rewards: rewardsFor(w), celebrate: true };
     window.scrollTo(0, 0); render();
   },
   'close-summary'() { ui.screen = null; ui.tab = 'routines'; render(); },
@@ -681,8 +709,10 @@ document.addEventListener('input', (ev) => {
   }
   if (t.id === 'routine-name') ui.screen.draft.name = t.value;
   if (t.classList.contains('set-input')) {
-    db.active.exercises[+t.dataset.ei].sets[+t.dataset.si][t.dataset.f] = t.value;
+    const e = db.active.exercises[+t.dataset.ei], s = e.sets[+t.dataset.si];
+    s[t.dataset.f] = t.value;
     save();
+    t.closest('.set-grid').classList.toggle('is-pr', isLivePr(s, liveBests.get(e.exerciseId)));
   }
   if (t.classList.contains('note-input')) {
     db.active.exercises[+t.dataset.ei].note = t.value;

@@ -50,11 +50,32 @@ const exById = (id) => db.exercises.find((e) => e.id === id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const norm = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const fmtDate = (ts) => new Date(ts).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
+const fmtKg = (n) => String(Math.round(n * 100) / 100).replace('.', ',');
+const parseNum = (s) => { const n = parseFloat(String(s).replace(',', '.')); return isFinite(n) && n > 0 ? n : 0; };
+function fmtDuration(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  const pad = (x) => String(x).padStart(2, '0');
+  return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
+}
+const setsText = (sets) => sets.map((s) => (s.kg ? `${fmtKg(s.kg)}×${s.reps}` : `${s.reps} reps`)).join(' · ');
+
+/* Última vez que se hizo un ejercicio (en cualquier rutina) */
+function lastPerformance(exerciseId) {
+  for (let i = db.workouts.length - 1; i >= 0; i--) {
+    const e = db.workouts[i].exercises.find((x) => x.exerciseId === exerciseId);
+    if (e) return { date: db.workouts[i].end, sets: e.sets, note: e.note };
+  }
+  return null;
+}
 
 /* =========================================================
    Iconos
    ========================================================= */
 const I = {
+  play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 001.5.86l10.5-6.5a1 1 0 000-1.72L9.5 4.64A1 1 0 008 5.5z"/></svg>',
+  note: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg>',
+  done: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
   chev: '<svg width="9" height="15" viewBox="0 0 9 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 1.5l6 6-6 6"/></svg>',
@@ -95,7 +116,7 @@ function applyTheme() {
    ========================================================= */
 function render() {
   if (ui.screen) {
-    $app.innerHTML = { routine: renderRoutineEditor }[ui.screen.type]();
+    $app.innerHTML = { routine: renderRoutineEditor, workout: renderWorkout, summary: renderSummary }[ui.screen.type]();
     $app.classList.add('no-tabbar');
     $tabbar.classList.add('hidden');
   } else {
@@ -135,11 +156,18 @@ function renderRoutines() {
   return head + db.routines.map((r) => {
     const names = r.items.map((it) => exById(it.exerciseId)?.name).filter(Boolean);
     const sets = r.items.reduce((a, it) => a + it.sets, 0);
-    return `<button class="card routine-card" data-action="edit-routine" data-id="${r.id}">
-      <h3>${esc(r.name)}</h3>
-      <div class="meta">${plural(r.items.length, 'ejercicio', 'ejercicios')} · ${plural(sets, 'serie', 'series')}</div>
+    const last = db.workouts.filter((w) => w.routineId === r.id).pop();
+    return `<div class="card routine-card">
+      <div class="rc-top">
+        <div class="grow">
+          <h3>${esc(r.name)}</h3>
+          <div class="meta">${plural(r.items.length, 'ejercicio', 'ejercicios')} · ${plural(sets, 'serie', 'series')}${last ? ` · <span class="nowrap">última vez ${fmtDate(last.end)}</span>` : ''}</div>
+        </div>
+        <button class="link" data-action="edit-routine" data-id="${r.id}">Editar</button>
+      </div>
       ${names.length ? `<div class="preview">${esc(names.join(', '))}</div>` : ''}
-    </button>`;
+      <button class="btn mt-s" data-action="start-workout" data-id="${r.id}" ${r.items.length ? '' : 'disabled'}>${I.play} Empezar</button>
+    </div>`;
   }).join('');
 }
 
@@ -180,6 +208,67 @@ function renderRoutineEditor() {
     ${isNew ? '' : `<button class="btn danger-soft mt" data-action="delete-routine">Eliminar rutina</button>`}`;
 }
 
+/* ---------- Entreno en curso ---------- */
+function renderWorkout() {
+  const a = db.active;
+  const cards = a.exercises.map((e, ei) => {
+    const ex = exById(e.exerciseId);
+    const last = lastPerformance(e.exerciseId);
+    const lastLine = last
+      ? `<div class="last">Última vez (${fmtDate(last.date)}): ${setsText(last.sets)}</div>
+         ${last.note ? `<div class="last note-prev">“${esc(last.note)}”</div>` : ''}`
+      : `<div class="last">Primera vez con este ejercicio</div>`;
+
+    const rows = e.sets.map((s, si) => {
+      const ph = last && last.sets[Math.min(si, last.sets.length - 1)];
+      return `<div class="set-grid">
+        <span class="set-n">${si + 1}</span>
+        <input class="set-input" data-ei="${ei}" data-si="${si}" data-f="kg" inputmode="decimal" value="${esc(s.kg)}" placeholder="${ph ? fmtKg(ph.kg) : '0'}" autocomplete="off">
+        <input class="set-input" data-ei="${ei}" data-si="${si}" data-f="reps" inputmode="numeric" pattern="[0-9]*" value="${esc(s.reps)}" placeholder="${ph ? ph.reps : '0'}" autocomplete="off">
+        <button class="set-del" data-action="del-set" data-ei="${ei}" data-si="${si}" aria-label="Borrar serie ${si + 1}">${I.trash}</button>
+      </div>`;
+    }).join('');
+
+    const showNote = e.showNote || e.note;
+    return `<div class="card wk-ex">
+      <h3>${esc(ex ? ex.name : 'Ejercicio eliminado')}</h3>
+      ${lastLine}
+      ${e.sets.length ? `<div class="set-grid head"><span>Serie</span><span>Kg</span><span>Reps</span><span></span></div>${rows}`
+        : `<p class="muted small" style="margin:12px 0 0">Sin series. Añade una si lo haces hoy.</p>`}
+      <div class="wk-actions">
+        <button class="link" data-action="add-set" data-ei="${ei}">+ Añadir serie</button>
+        ${showNote ? '' : `<button class="link muted-link" data-action="show-note" data-ei="${ei}">${I.note} Nota</button>`}
+      </div>
+      ${showNote ? `<textarea class="note-input" data-ei="${ei}" rows="2" placeholder="Nota (p. ej. agarre cerrado, molestia en el hombro…)">${esc(e.note)}</textarea>` : ''}
+    </div>`;
+  }).join('');
+
+  return `<div class="topbar">
+      <div><button class="link danger" data-action="discard-workout">Descartar</button></div>
+      <div class="title">${esc(a.name)}<div class="elapsed" id="elapsed">${fmtDuration(Date.now() - a.start)}</div></div>
+      <div class="right"><button class="link strong" data-action="finish-workout">Terminar</button></div>
+    </div>
+    ${cards}
+    <button class="btn mt" data-action="finish-workout">${I.done} Terminar entreno</button>`;
+}
+
+/* ---------- Resumen al terminar ---------- */
+function renderSummary() {
+  const w = ui.screen.workout;
+  return `<div class="summary-head">
+      <div class="big">${I.done}</div>
+      <h1>¡Entreno guardado!</h1>
+      <p class="muted">${esc(w.name)} · ${fmtDate(w.end)}</p>
+    </div>
+    ${statsHtml(w)}
+    <div class="list mt">${w.exercises.map((e) => `<div class="row"><div class="grow">
+        <div>${esc(exById(e.exerciseId)?.name || 'Ejercicio eliminado')}</div>
+        <div class="sub">${setsText(e.sets)}</div>
+        ${e.note ? `<div class="sub">“${esc(e.note)}”</div>` : ''}
+      </div></div>`).join('')}</div>
+    <button class="btn mt" data-action="close-summary">Hecho</button>`;
+}
+
 /* ---------- Pestaña Ejercicios ---------- */
 function renderExercisesTab() {
   return `<div class="header"><h1>Ejercicios</h1>
@@ -212,6 +301,18 @@ function renderExerciseGroups(search, mode, selected) {
   if (groups) return groups;
   return `<div class="empty"><p>No hay ningún ejercicio que se llame “${esc(search)}”.</p>
     <button class="btn soft" data-action="new-exercise" data-name="${esc(search)}">${I.plus} Crear “${esc(search)}”</button></div>`;
+}
+
+/* ---------- Resumen: datos del entreno ---------- */
+const countSets = (w) => w.exercises.reduce((a, e) => a + e.sets.length, 0);
+const volumeOf = (w) => w.exercises.reduce((a, e) => a + e.sets.reduce((b, s) => b + s.kg * s.reps, 0), 0);
+
+function statsHtml(w) {
+  return `<div class="stats">
+    <div class="card stat"><b>${fmtDuration(w.end - w.start)}</b><span>Duración</span></div>
+    <div class="card stat"><b>${countSets(w)}</b><span>Series</span></div>
+    <div class="card stat"><b>${fmtKg(Math.round(volumeOf(w)))}</b><span>Kg totales</span></div>
+  </div>`;
 }
 
 /* ---------- Historial (fase 3) ---------- */
@@ -282,6 +383,19 @@ function renderPickList() {
    Acciones
    ========================================================= */
 
+/* Empieza un entreno. exercises: [{ exerciseId, sets: [{kg, reps} | null] }] */
+function startWorkout(routineId, name, exercises) {
+  if (db.active && !confirm('Ya tienes un entreno sin terminar. ¿Descartarlo y empezar este?')) return;
+  db.active = {
+    id: uid(), routineId, name, start: Date.now(),
+    exercises: exercises.map((e) => ({
+      exerciseId: e.exerciseId,
+      note: '',
+      sets: e.sets.map((s) => (s ? { kg: s.kg ? fmtKg(s.kg) : '', reps: String(s.reps) } : { kg: '', reps: '' })),
+    })),
+  };
+  save(); ui.screen = { type: 'workout' }; window.scrollTo(0, 0); render();
+}
 const actions = {
   tab(el) { ui.tab = el.dataset.id; window.scrollTo(0, 0); render(); },
 
@@ -393,6 +507,60 @@ const actions = {
     save(); ui.sheet = null; render();
   },
 
+  /* Entreno */
+  'start-workout'(el) {
+    const r = db.routines.find((x) => x.id === el.dataset.id);
+    startWorkout(r.id, r.name, r.items.filter((it) => exById(it.exerciseId)).map((it) => {
+      // Cada serie empieza con los valores de la última vez (si los hay)
+      const last = lastPerformance(it.exerciseId);
+      return {
+        exerciseId: it.exerciseId,
+        sets: Array.from({ length: it.sets }, (_, i) => last && last.sets[Math.min(i, last.sets.length - 1)]),
+      };
+    }));
+  },
+  'add-set'(el) {
+    const sets = db.active.exercises[+el.dataset.ei].sets;
+    const prev = sets[sets.length - 1];
+    sets.push(prev ? { ...prev } : { kg: '', reps: '' });
+    save(); render();
+  },
+  'del-set'(el) {
+    db.active.exercises[+el.dataset.ei].sets.splice(+el.dataset.si, 1);
+    save(); render();
+  },
+  'show-note'(el) {
+    db.active.exercises[+el.dataset.ei].showNote = true;
+    render();
+    document.querySelector(`.note-input[data-ei="${el.dataset.ei}"]`)?.focus();
+  },
+  'discard-workout'() {
+    if (!confirm('¿Descartar este entreno? No se guardará nada.')) return;
+    db.active = null; save(); ui.screen = null; render();
+  },
+  'finish-workout'() {
+    const a = db.active;
+    let empty = 0;
+    const exercises = a.exercises.map((e) => ({
+      exerciseId: e.exerciseId,
+      note: (e.note || '').trim(),
+      sets: e.sets.map((s) => ({ kg: parseNum(s.kg), reps: Math.floor(parseNum(s.reps)) }))
+        .filter((s) => s.reps > 0 || (empty++, false)),
+    })).filter((e) => e.sets.length);
+
+    if (!exercises.length) { alert('No has apuntado ninguna serie. Rellena al menos las repeticiones de una serie.'); return; }
+    const msg = '¿Terminar el entreno?' + (empty ? `\n\n${plural(empty, 'serie sin repeticiones no se guardará', 'series sin repeticiones no se guardarán')}.` : '');
+    if (!confirm(msg)) return;
+
+    const w = { id: a.id, routineId: a.routineId, name: a.name, start: a.start, end: Date.now(), exercises };
+    db.workouts.push(w);
+    db.active = null;
+    save();
+    ui.screen = { type: 'summary', workout: w };
+    window.scrollTo(0, 0); render();
+  },
+  'close-summary'() { ui.screen = null; ui.tab = 'routines'; render(); },
+
   /* Ajustes */
   theme(el) { db.settings.theme = el.dataset.v; save(); applyTheme(); render(); },
 };
@@ -408,6 +576,14 @@ document.addEventListener('click', (ev) => {
 document.addEventListener('input', (ev) => {
   const t = ev.target;
   if (t.id === 'routine-name') ui.screen.draft.name = t.value;
+  if (t.classList.contains('set-input')) {
+    db.active.exercises[+t.dataset.ei].sets[+t.dataset.si][t.dataset.f] = t.value;
+    save();
+  }
+  if (t.classList.contains('note-input')) {
+    db.active.exercises[+t.dataset.ei].note = t.value;
+    save();
+  }
   if (t.id === 'ex-name') ui.sheet.name = t.value;
   if (t.id === 'ex-search') {
     ui.exSearch = t.value;
@@ -425,6 +601,20 @@ document.addEventListener('keydown', (ev) => {
   if (ev.target.id === 'ex-name') actions['save-exercise']();
   if (ev.target.id === 'routine-name') ev.target.blur();
 });
+
+/* Al tocar una casilla de peso/reps se selecciona su contenido para escribir encima */
+document.addEventListener('focusin', (ev) => {
+  if (ev.target.classList?.contains('set-input')) setTimeout(() => ev.target.select(), 0);
+});
+
+/* Cronómetro del entreno */
+setInterval(() => {
+  const el = document.getElementById('elapsed');
+  if (el && db.active) el.textContent = fmtDuration(Date.now() - db.active.start);
+}, 1000);
+
+/* Si cerraste la app a mitad de entreno, vuelve a él */
+if (db.active) ui.screen = { type: 'workout' };
 
 applyTheme();
 render();

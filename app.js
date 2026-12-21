@@ -73,6 +73,7 @@ function lastPerformance(exerciseId) {
    Iconos
    ========================================================= */
 const I = {
+  back: '<svg width="11" height="18" viewBox="0 0 11 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2L2 9l7 7"/></svg>',
   play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 001.5.86l10.5-6.5a1 1 0 000-1.72L9.5 4.64A1 1 0 008 5.5z"/></svg>',
   note: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg>',
   done: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
@@ -96,6 +97,7 @@ const ui = {
   screen: null,         // { type: 'routine', draft, isNew }
   sheet: null,          // { type: 'picker', selected:Set, search } | { type: 'exForm', ... }
   exSearch: '',
+  historyFilter: null,  // routineId o null (todas)
 };
 
 const $app = document.getElementById('app');
@@ -105,10 +107,29 @@ const $sheet = document.getElementById('sheet-root');
 /* =========================================================
    Tema
    ========================================================= */
+const PALETTE = [
+  ['#ff5a1f', 'Naranja'], ['#e5383b', 'Rojo'], ['#ff2d78', 'Rosa'], ['#a855f7', 'Morado'],
+  ['#5856d6', 'Índigo'], ['#0a84ff', 'Azul'], ['#06b6d4', 'Cian'], ['#14b8a6', 'Turquesa'],
+  ['#22c55e', 'Verde'], ['#84cc16', 'Lima'], ['#facc15', 'Amarillo'], ['#64748b', 'Gris'],
+];
+const DEFAULT_ACCENT = PALETTE[0][0];
+
+/* Texto blanco o negro encima del color, según lo claro que sea */
+function textOn(hex) {
+  const n = parseInt(hex.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+  const lin = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  const L = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  return L > 0.4 ? '#111114' : '#ffffff';
+}
+
 function applyTheme() {
+  const root = document.documentElement;
   const t = db.settings.theme;
-  if (t === 'auto') document.documentElement.removeAttribute('data-theme');
-  else document.documentElement.setAttribute('data-theme', t);
+  if (t === 'auto') root.removeAttribute('data-theme');
+  else root.setAttribute('data-theme', t);
+  const accent = db.settings.accent || DEFAULT_ACCENT;
+  root.style.setProperty('--accent', accent);
+  root.style.setProperty('--accent-text', textOn(accent));
 }
 
 /* =========================================================
@@ -116,7 +137,7 @@ function applyTheme() {
    ========================================================= */
 function render() {
   if (ui.screen) {
-    $app.innerHTML = { routine: renderRoutineEditor, workout: renderWorkout, summary: renderSummary }[ui.screen.type]();
+    $app.innerHTML = { routine: renderRoutineEditor, workout: renderWorkout, summary: renderSummary, detail: renderDetail }[ui.screen.type]();
     $app.classList.add('no-tabbar');
     $tabbar.classList.add('hidden');
   } else {
@@ -303,9 +324,11 @@ function renderExerciseGroups(search, mode, selected) {
     <button class="btn soft" data-action="new-exercise" data-name="${esc(search)}">${I.plus} Crear “${esc(search)}”</button></div>`;
 }
 
-/* ---------- Resumen: datos del entreno ---------- */
+/* ---------- Historial (fase 3) ---------- */
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const countSets = (w) => w.exercises.reduce((a, e) => a + e.sets.length, 0);
 const volumeOf = (w) => w.exercises.reduce((a, e) => a + e.sets.reduce((b, s) => b + s.kg * s.reps, 0), 0);
+const fmtMinutes = (ms) => { const m = Math.round(ms / 60000); if (m < 1) return '< 1 min'; return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
 
 function statsHtml(w) {
   return `<div class="stats">
@@ -315,22 +338,88 @@ function statsHtml(w) {
   </div>`;
 }
 
-/* ---------- Historial (fase 3) ---------- */
 function renderHistory() {
-  return `<div class="header"><h1>Historial</h1></div>
-    <div class="empty"><div class="big">${I.clock}</div><h2>Próximamente</h2>
-    <p>Aquí verás tus entrenos anteriores.</p></div>`;
+  const head = `<div class="header"><h1>Historial</h1></div>`;
+  if (!db.workouts.length) {
+    return head + `<div class="empty"><div class="big">${I.clock}</div><h2>Aún no hay entrenos</h2>
+      <p>Cuando termines tu primer entreno aparecerá aquí.</p></div>`;
+  }
+
+  // Filtro: una pastilla por cada rutina con entrenos (con su nombre más reciente)
+  const routines = new Map();
+  db.workouts.forEach((w) => routines.set(w.routineId, db.routines.find((r) => r.id === w.routineId)?.name || w.name));
+  if (ui.historyFilter && !routines.has(ui.historyFilter)) ui.historyFilter = null;
+  const chips = routines.size > 1 ? `<div class="filter">
+      <button class="chip ${!ui.historyFilter ? 'on' : ''}" data-action="history-filter">Todas</button>
+      ${[...routines].map(([id, name]) => `<button class="chip ${ui.historyFilter === id ? 'on' : ''}" data-action="history-filter" data-id="${id}">${esc(name)}</button>`).join('')}
+    </div>` : '';
+
+  // Lista agrupada por mes, del más reciente al más antiguo
+  const list = db.workouts.filter((w) => !ui.historyFilter || w.routineId === ui.historyFilter).slice().reverse();
+  let month = '', html = '';
+  for (const w of list) {
+    const m = cap(new Date(w.end).toLocaleDateString('es-ES', { month: 'long', year: 'numeric' }));
+    if (m !== month) { html += `${month ? '</div>' : ''}<div class="section-label">${m}</div><div class="list">`; month = m; }
+    const d = new Date(w.end);
+    html += `<button class="row" data-action="open-workout" data-id="${w.id}">
+      <div class="day"><b>${d.getDate()}</b><span>${d.toLocaleDateString('es-ES', { weekday: 'short' }).replace('.', '')}</span></div>
+      <div class="grow">
+        <div>${esc(w.name)}</div>
+        <div class="sub">${plural(w.exercises.length, 'ejercicio', 'ejercicios')} · ${plural(countSets(w), 'serie', 'series')} · ${fmtMinutes(w.end - w.start)}</div>
+      </div>
+      <span class="chev">${I.chev}</span></button>`;
+  }
+  return head + chips + html + '</div>';
+}
+
+/* ---------- Detalle de un entreno pasado ---------- */
+function renderDetail() {
+  const w = ui.screen.workout;
+  const d = new Date(w.end);
+  const exercises = w.exercises.map((e) => `<div class="card wk-ex">
+      <h3>${esc(exById(e.exerciseId)?.name || 'Ejercicio eliminado')}</h3>
+      ${e.note ? `<div class="last note-prev">“${esc(e.note)}”</div>` : ''}
+      <div class="set-grid ro head"><span>Serie</span><span>Kg</span><span>Reps</span></div>
+      ${e.sets.map((s, i) => `<div class="set-grid ro">
+        <span class="set-n">${i + 1}</span><span class="val">${s.kg ? fmtKg(s.kg) : '—'}</span><span class="val">${s.reps}</span></div>`).join('')}
+    </div>`).join('');
+
+  return `<div class="topbar">
+      <div><button class="link back" data-action="close-detail">${I.back} Historial</button></div>
+      <div class="title"></div><div></div>
+    </div>
+    <div class="detail-head">
+      <h1>${esc(w.name)}</h1>
+      <p class="muted">${cap(d.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))} · ${d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}</p>
+    </div>
+    ${statsHtml(w)}
+    <div class="mt">${exercises}</div>
+    <button class="btn" data-action="repeat-workout">${I.play} Repetir este entreno</button>
+    <p class="muted small center" style="margin-top:8px">Empieza un entreno nuevo con estos mismos ejercicios y pesos.</p>`;
 }
 
 /* ---------- Ajustes ---------- */
 function renderSettings() {
   const t = db.settings.theme;
+  const accent = db.settings.accent || DEFAULT_ACCENT;
+  const isCustom = !PALETTE.some(([hex]) => hex === accent);
   const opt = (v, label) => `<button data-action="theme" data-v="${v}" class="${t === v ? 'on' : ''}">${label}</button>`;
   return `<div class="header"><h1>Ajustes</h1></div>
     <div class="section-label">Apariencia</div>
     <div class="card" style="padding:12px">
       <div class="segmented">${opt('auto', 'Automático')}${opt('light', 'Claro')}${opt('dark', 'Oscuro')}</div>
       <p class="muted small" style="margin:10px 4px 2px">“Automático” sigue el modo claro u oscuro de tu iPhone.</p>
+    </div>
+    <div class="section-label">Color</div>
+    <div class="card" style="padding:16px">
+      <div class="swatches">
+        ${PALETTE.map(([hex, name]) => `<button class="swatch ${accent === hex ? 'on' : ''}" style="--c:${hex}" data-action="accent" data-v="${hex}" aria-label="${name}">${accent === hex ? I.check : ''}</button>`).join('')}
+        <label class="swatch custom ${isCustom ? 'on' : ''}" style="${isCustom ? `--c:${accent}` : ''}" aria-label="Elegir otro color">
+          ${isCustom ? I.check : I.plus}
+          <input type="color" id="accent-custom" value="${accent}">
+        </label>
+      </div>
+      <p class="muted small" style="margin:12px 2px 0">Toca el último círculo para elegir cualquier color.</p>
     </div>`;
 }
 
@@ -519,6 +608,16 @@ const actions = {
       };
     }));
   },
+  'repeat-workout'() {
+    const w = ui.screen.workout;
+    startWorkout(w.routineId, w.name, w.exercises.filter((e) => exById(e.exerciseId)));
+  },
+  'open-workout'(el) {
+    ui.screen = { type: 'detail', workout: db.workouts.find((w) => w.id === el.dataset.id) };
+    window.scrollTo(0, 0); render();
+  },
+  'close-detail'() { ui.screen = null; render(); },
+  'history-filter'(el) { ui.historyFilter = el.dataset.id || null; render(); },
   'add-set'(el) {
     const sets = db.active.exercises[+el.dataset.ei].sets;
     const prev = sets[sets.length - 1];
@@ -563,6 +662,7 @@ const actions = {
 
   /* Ajustes */
   theme(el) { db.settings.theme = el.dataset.v; save(); applyTheme(); render(); },
+  accent(el) { db.settings.accent = el.dataset.v; save(); applyTheme(); render(); },
 };
 
 document.addEventListener('click', (ev) => {
@@ -575,6 +675,10 @@ document.addEventListener('click', (ev) => {
 /* Campos de texto: se actualizan sin redibujar toda la pantalla (para no perder el foco) */
 document.addEventListener('input', (ev) => {
   const t = ev.target;
+  if (t.id === 'accent-custom') {
+    // Mientras mueves el selector, el color cambia en directo
+    db.settings.accent = t.value; save(); applyTheme();
+  }
   if (t.id === 'routine-name') ui.screen.draft.name = t.value;
   if (t.classList.contains('set-input')) {
     db.active.exercises[+t.dataset.ei].sets[+t.dataset.si][t.dataset.f] = t.value;
@@ -593,6 +697,11 @@ document.addEventListener('input', (ev) => {
     ui.sheet.search = t.value;
     document.getElementById('pick-list').innerHTML = renderPickList();
   }
+});
+
+/* Al cerrar el selector de color, se marca el círculo elegido */
+document.addEventListener('change', (ev) => {
+  if (ev.target.id === 'accent-custom') render();
 });
 
 /* Enter en los nombres = guardar */

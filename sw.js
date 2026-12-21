@@ -1,7 +1,7 @@
 /* Service worker: guarda la app en el móvil para que funcione sin conexión.
    Sirve la copia guardada al instante y la actualiza en segundo plano
    (los cambios publicados se ven la siguiente vez que abres la app). */
-const CACHE = 'gym-v1';
+const CACHE = 'titan-v2';
 const FILES = [
   './', './index.html', './styles.css', './app.js', './progress.js', './body.js',
   './manifest.webmanifest', './icons/apple-touch-icon.png', './icons/icon-192.png', './icons/icon-512.png',

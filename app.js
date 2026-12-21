@@ -719,13 +719,13 @@ const actions = {
   /* Ajustes */
   theme(el) { db.settings.theme = el.dataset.v; save(); applyTheme(); render(); },
   async export() {
-    const json = JSON.stringify({ app: 'gym', exportedAt: new Date().toISOString(), data: db }, null, 1);
-    const name = `gym-copia-${new Date().toISOString().slice(0, 10)}.json`;
+    const json = JSON.stringify({ app: 'titan', exportedAt: new Date().toISOString(), data: db }, null, 1);
+    const name = `titan-copia-${new Date().toISOString().slice(0, 10)}.json`;
     const file = new File([json], name, { type: 'application/json' });
     try {
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
         // En el iPhone abre el menú de compartir: “Guardar en Archivos”, AirDrop, correo…
-        await navigator.share({ files: [file], title: 'Copia de seguridad Gym' });
+        await navigator.share({ files: [file], title: 'Copia de seguridad TITAN' });
       } else {
         const a = document.createElement('a');
         a.href = URL.createObjectURL(file); a.download = name; a.click();
